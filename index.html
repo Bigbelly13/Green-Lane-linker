@@ -1,0 +1,1509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Green Lane Linker</title>
+<meta name="description" content="Find green lanes (byways and unsurfaced roads) on the map, pick the ones you want, and link them into one route with road connections between them. Export as GPX.">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root {
+    --bg: #f6f7f4; --panel: #ffffff; --ink: #1d2521; --muted: #5d6a63; --line: #dde3de;
+    --accent: #2f7d3f; --accent-ink: #ffffff; --warn: #a15c00; --danger: #b3261e;
+    --boat: #1f9d3a; --ucr: #7a5af5; --rb: #d97706; --track: #0e7490; --link: #e11d48; --imp: #c026d3; --bw: #2563eb; --check: #facc15;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121614; --panel: #1b201d; --ink: #e6ebe7; --muted: #9aa8a0; --line: #2c3430;
+      --accent: #4caf61; --accent-ink: #0d1a10;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); display: flex; }
+  #map { flex: 1; height: 100%; }
+  aside { width: 360px; max-width: 100%; height: 100%; overflow-y: auto; background: var(--panel); border-right: 1px solid var(--line); padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+  h1 { font-size: 18px; margin: 0; display: flex; align-items: center; gap: 8px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 6px; }
+  p { margin: 0; }
+  .muted { color: var(--muted); font-size: 13px; }
+  section { border-top: 1px solid var(--line); padding-top: 12px; }
+  button, select { font: inherit; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 7px 10px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .grow { flex: 1; }
+  label.check { display: flex; gap: 6px; align-items: center; font-size: 13px; }
+  .legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; font-size: 12px; }
+  .sw { display: inline-block; width: 18px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+  .sw.dash { background: repeating-linear-gradient(90deg, var(--link) 0 5px, transparent 5px 8px) !important; }
+  ol#route { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  ol#route li { border: 1px solid var(--line); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+  ol#route li.connector { border-style: dashed; padding: 4px 8px; font-size: 12px; color: var(--muted); }
+  .lane-head { display: flex; gap: 6px; align-items: center; }
+  .lane-head b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .num { min-width: 22px; height: 22px; border-radius: 11px; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+  .mini { padding: 2px 7px; font-size: 12px; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px; text-align: center; }
+  .stat b { display: block; font-size: 17px; }
+  .stat span { font-size: 11px; color: var(--muted); }
+  #status { font-size: 13px; min-height: 1.4em; }
+  #status.err { color: var(--danger); }
+  .sugg { display: flex; flex-direction: column; gap: 4px; }
+  .sugg button { text-align: left; }
+  .notice { font-size: 12px; color: var(--muted); background: var(--bg); border-radius: 8px; padding: 8px; }
+  .field { font: inherit; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); min-width: 0; }
+  .badge { display: inline-block; font-size: 11px; font-weight: 600; border-radius: 10px; padding: 1px 7px; border: 1px solid var(--line); white-space: nowrap; }
+  .badge.ok { border-color: var(--accent); color: var(--accent); }
+  .badge.check { border-color: var(--warn); color: var(--warn); }
+  .badge.unv { color: var(--muted); }
+  .checks { display: flex; flex-direction: column; gap: 6px; }
+  .checks button { text-align: left; font-size: 13px; }
+  .stack { display: flex; flex-direction: column; gap: 8px; }
+  #toggle { display: none; }
+  @media (max-width: 760px) {
+    body { flex-direction: column-reverse; }
+    aside { width: 100%; height: 45%; border-right: 0; border-top: 1px solid var(--line); padding: 12px 16px; }
+    body.collapsed aside { height: auto; max-height: 120px; }
+    #toggle { display: inline-block; }
+  }
+  .leaflet-popup-content { font-size: 13px; }
+  .leaflet-popup-content button { margin-top: 6px; }
+</style>
+</head>
+<body>
+<aside>
+  <div class="row">
+    <h1 class="grow">🌿 Green Lane Linker</h1>
+    <button id="toggle" class="mini" aria-label="Show or hide the panel">▾</button>
+  </div>
+  <p class="muted">Load the green lanes in the map view, tap the ones you want, and the app links them into one route along the roads between them.</p>
+
+  <section>
+    <h2>1 · Find lanes</h2>
+    <div class="row">
+      <select id="mode" class="grow" aria-label="How you're travelling">
+        <option value="car">4x4 / car</option>
+        <option value="motorbike">Trail bike</option>
+        <option value="bike">Mountain bike</option>
+        <option value="horse">Horse</option>
+        <option value="foot">Walking</option>
+      </select>
+      <button id="load" class="primary">Load lanes in view</button>
+    </div>
+    <div class="stack" style="margin-top:8px">
+      <label class="check"><input type="checkbox" id="srcOsm" checked> OpenStreetMap: byways and UCRs</label>
+      <label class="check"><input type="checkbox" id="srcCouncil" disabled> Council rights of way: <span id="councilName" class="muted">not connected (set up below)</span></label>
+      <label class="check"><input type="checkbox" id="incTracks"> Also show tracks tagged open to motor vehicles</label>
+    </div>
+    <div id="status" aria-live="polite"></div>
+    <div class="legend" style="margin-top:6px">
+      <span><i class="sw" style="background:var(--boat)"></i>Byway (BOAT)</span>
+      <span><i class="sw" style="background:var(--ucr)"></i>Unsurfaced road (UCR)</span>
+      <span><i class="sw" style="background:var(--rb)"></i>Restricted byway</span>
+      <span><i class="sw" style="background:var(--bw)"></i>Bridleway</span>
+      <span><i class="sw" style="background:var(--track)"></i>Other track</span>
+      <span><i class="sw" style="background:var(--imp)"></i>Imported route</span>
+      <span><i class="sw" style="background:var(--check);height:8px"></i>Sources disagree</span>
+      <span><i class="sw dash"></i>Road link</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>2 · Plan a route for me</h2>
+    <div class="stack">
+      <label for="startQ"><b>Start</b></label>
+      <div class="row">
+        <input id="startQ" class="field grow" placeholder="Postcode or place, e.g. NE20 9AA" autocomplete="postal-code">
+        <button id="startFind">Find</button>
+      </div>
+      <div class="row">
+        <button id="startHome" class="mini" disabled>Home</button>
+        <button id="startHere" class="mini">Use my location</button>
+        <button id="startPick" class="mini">Pick on map</button>
+        <button id="saveHome" class="mini" disabled>Save as home</button>
+      </div>
+      <p id="startLbl" class="muted">No start set.</p>
+      <div class="row" role="radiogroup" aria-label="Route shape">
+        <label class="check"><input type="radio" name="shape" id="shapeLoop" value="loop" checked> Circular (back to start)</label>
+        <label class="check"><input type="radio" name="shape" id="shapeP2P" value="p2p"> Point to point</label>
+      </div>
+      <div id="endBox" class="stack" hidden>
+        <label for="endQ"><b>Finish</b></label>
+        <div class="row">
+          <input id="endQ" class="field grow" placeholder="Postcode or place">
+          <button id="endFind">Find</button>
+        </div>
+        <div class="row">
+          <button id="endHome" class="mini" disabled>Home</button>
+          <button id="endPick" class="mini">Pick on map</button>
+        </div>
+        <p id="endLbl" class="muted">No finish set.</p>
+      </div>
+      <div class="row">
+        <label for="distKm"><b>Distance</b></label>
+        <input id="distKm" class="field" type="number" min="5" max="250" step="5" value="40" style="width:90px" inputmode="numeric"> <span>km</span>
+      </div>
+      <label class="check"><input type="checkbox" id="avoidCheck" checked> Avoid lanes where the sources disagree</label>
+      <div class="row">
+        <button id="planBtn" class="primary grow">Create route</button>
+        <button id="planAgain" disabled>Another option</button>
+      </div>
+      <p id="planMsg" class="muted" aria-live="polite"></p>
+    </div>
+  </section>
+
+  <section id="checksBox" hidden>
+    <h2>Lanes to check</h2>
+    <p class="muted" style="margin-bottom:6px">OpenStreetMap and the council data disagree about these lanes. Check them against the council's definitive map before you use them.</p>
+    <div id="checks" class="checks"></div>
+  </section>
+
+  <section>
+    <h2>Council rights-of-way data</h2>
+    <p class="muted">Connect to your council's rights-of-way map service to load BOATs and restricted byways from the council's own records. Paste the link to an ArcGIS map service or layer, an OGC API collection, or a GeoJSON file. Find it on the council's open-data page or on <a href="https://www.data.gov.uk/search?q=public+rights+of+way" target="_blank" rel="noopener">data.gov.uk</a>.</p>
+    <div class="row" style="margin-top:8px">
+      <input id="councilUrl" class="field grow" type="url" placeholder="Council data link" aria-label="Council rights-of-way data link">
+      <button id="councilConnect">Connect</button>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <button id="presetND" class="mini">Try Northumberland</button>
+      <button id="councilOff" class="mini" disabled>Disconnect</button>
+    </div>
+    <p class="muted" id="councilMsg" style="margin-top:6px"></p>
+    <p class="muted" style="margin-top:6px">If the council's server won't connect, download its rights-of-way file (GeoJSON, KML or GPX) from the council or from <a href="https://www.rowmaps.com/datasets" target="_blank" rel="noopener">rowmaps.com</a> and add it with <b>Import</b> below. The app recognises BOATs, restricted byways and bridleways in those files.</p>
+  </section>
+
+  <section>
+    <h2>Import</h2>
+    <p class="muted">Add a GPX, KML or GeoJSON file. Council or rowmaps rights-of-way files load as council lanes. TRF routes, OS Maps routes and other tracks load as imported routes. You can link all of them like any other lane.</p>
+    <div class="row" style="margin-top:8px">
+      <label class="grow"><input type="file" id="importFile" accept=".gpx,.kml,.geojson,.json" multiple style="max-width:100%"></label>
+      <button id="clearImports" class="mini" disabled>Remove imports</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>OS Maps background</h2>
+    <p class="muted">To use Ordnance Survey maps, paste your OS Data Hub API key. It's free with the <a href="https://osdatahub.os.uk/" target="_blank" rel="noopener">OS OpenData plan</a>. The key is stored only in this browser.</p>
+    <div class="row" style="margin-top:8px">
+      <input id="osKey" class="grow" type="password" autocomplete="off" placeholder="OS Data Hub API key" aria-label="OS Data Hub API key" style="font:inherit;padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);min-width:0">
+      <button id="osSave">Use OS maps</button>
+    </div>
+    <label class="check" style="margin-top:6px"><input type="checkbox" id="osPremium"> My key has Premium access (more detail when you zoom in, including the full Explorer 1:25k map)</label>
+    <p class="muted" id="osMsg" style="margin-top:4px"></p>
+  </section>
+
+  <section>
+    <h2>3 · Your route</h2>
+    <div class="row" style="margin-bottom:8px">
+      <button id="optimise" title="Reorder the lanes to keep the road links short">Best order</button>
+      <label class="check"><input type="checkbox" id="loop"> Return to start</label>
+    </div>
+    <ol id="route"></ol>
+    <p id="routeStatus" class="muted" aria-live="polite" style="margin-top:6px"></p>
+    <p id="emptyHint" class="muted">No lanes yet. Use “Create route” above, or tap a lane on the map and choose “Add to route”.</p>
+  </section>
+
+  <section id="suggestBox" hidden>
+    <h2>Nearest lanes to link next</h2>
+    <div id="suggest" class="sugg"></div>
+  </section>
+
+  <section>
+    <h2>4 · Summary</h2>
+    <div class="stats">
+      <div class="stat"><b id="sTotal">0</b><span>km total</span></div>
+      <div class="stat"><b id="sLane">0</b><span>km green lane</span></div>
+      <div class="stat"><b id="sRoad">0</b><span>km road link</span></div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="clear" disabled>Clear route</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>5 · Export GPX</h2>
+    <div class="stack">
+      <button id="gpxOS" class="primary" disabled>Route GPX for OS Maps</button>
+      <p class="muted">One simplified track. Upload it in OS Maps (web: Routes → Import; app: Import GPX). It also works in Komoot, AllTrails, Garmin and most satnavs.</p>
+      <button id="gpxShare" hidden disabled>Send route to another app</button>
+      <button id="gpx" disabled>Full route GPX (with lane waypoints)</button>
+      <button id="gpxLanes">All lanes in view as GPX</button>
+      <p class="muted">Every lane on screen as its own named track, with its type and source. Good for loading a whole area into OsmAnd or a Garmin.</p>
+    </div>
+  </section>
+
+  <p class="notice">Lane data comes from OpenStreetMap and council open data, and either may be wrong or out of date. Council open data is not the legal record. Before you go, check the council's definitive map and any traffic regulation orders (TROs) or seasonal closures. Drive or ride within the law.</p>
+</aside>
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/proj4@2.9.0/dist/proj4.js"></script>
+<script src="https://unpkg.com/proj4leaflet@1.0.2/src/proj4leaflet.js"></script>
+<script>
+(() => {
+  'use strict';
+
+  // ---------- config ----------
+  const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+  const ROUTERS = { // FOSSGIS OSRM servers (CORS enabled)
+    car: 'https://routing.openstreetmap.de/routed-car/route/v1/driving/',
+    bike: 'https://routing.openstreetmap.de/routed-bike/route/v1/driving/',
+    foot: 'https://routing.openstreetmap.de/routed-foot/route/v1/driving/',
+  };
+  const MODE_ROUTER = { car: 'car', motorbike: 'car', bike: 'bike', horse: 'bike', foot: 'foot' };
+  const MOTOR = new Set(['car', 'motorbike']);
+  const MIN_ZOOM = 11;
+  const STORE_KEY = 'greenLaneLinker.v1';
+  const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+  // ---------- state ----------
+  let lanes = new Map();        // id -> lane {id, name, kind, coords:[[lat,lon]...], tags, len}
+  let route = [];               // [{id, rev:boolean}]
+  const laneLayer = L.layerGroup();
+  const routeLayer = L.layerGroup();
+  const connCache = new Map();  // key -> {coords, dist, routed}
+  let renderToken = 0;
+
+  // ---------- map ----------
+  const saved = loadState();
+  const map = L.map('map', { zoomControl: true }).setView(saved?.view?.c || [55.05, -1.75], saved?.view?.z || 12);
+  const osmLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · Routing <a href="https://routing.openstreetmap.de/about.html">FOSSGIS</a>'
+  }).addTo(map);
+  let layerCtl = null;
+  laneLayer.addTo(map);
+  routeLayer.addTo(map);
+
+  const $ = id => document.getElementById(id);
+  const modeSel = $('mode');
+  if (saved?.mode) modeSel.value = saved.mode;
+  if (saved?.loop) $('loop').checked = true;
+  if (saved?.lanes) saved.lanes.forEach(l => {
+    if (!l.src) { l.src = l.kind === 'imp' ? 'imp' : 'osm'; if (l.source) l.file = l.source; } // older saves
+    lanes.set(l.id, l);
+  });
+  if (saved?.route) route = saved.route.filter(r => lanes.has(r.id));
+
+  // ---------- geometry helpers ----------
+  const R = 6371000;
+  function dist(a, b) {
+    const toR = Math.PI / 180, dLat = (b[0] - a[0]) * toR, dLon = (b[1] - a[1]) * toR;
+    const s = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * toR) * Math.cos(b[0] * toR) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(s));
+  }
+  const lineLen = c => c.reduce((s, p, i) => i ? s + dist(c[i - 1], p) : 0, 0);
+  const km = m => (m / 1000).toFixed(m < 10000 ? 1 : 0);
+  const ends = (lane, rev) => rev ? [lane.coords[lane.coords.length - 1], lane.coords[0]] : [lane.coords[0], lane.coords[lane.coords.length - 1]];
+  const oriented = (lane, rev) => rev ? lane.coords.slice().reverse() : lane.coords;
+
+  // ---------- lane classification ----------
+  function classify(t) {
+    const d = (t.designation || '').toLowerCase();
+    if (d === 'byway_open_to_all_traffic' || d === 'byway' || t.highway === 'byway') return 'boat';
+    if (d === 'restricted_byway') return 'rb';
+    if (d.includes('unclassified') || d === 'ucr') return 'ucr';
+    return 'track';
+  }
+  const KIND = { boat: ['--boat', 'Byway open to all traffic'], ucr: ['--ucr', 'Unsurfaced unclassified road'], rb: ['--rb', 'Restricted byway'], bw: ['--bw', 'Bridleway'], track: ['--track', 'Track'], imp: ['--imp', 'Imported route'] };
+  const SRC = { osm: 'OpenStreetMap', council: 'Council rights-of-way data', imp: 'Your file' };
+
+  function allowedFor(lane, mode) {
+    if (lane.kind === 'imp') return true; // user-supplied: trust the source
+    const t = lane.tags || {};
+    if (MOTOR.has(mode) && (lane.kind === 'rb' || lane.kind === 'bw')) return false; // no motor vehicles
+    const no = v => v === 'no' || v === 'private';
+    if (MOTOR.has(mode) && (no(t.motor_vehicle) || no(t.access) || no(t.vehicle))) return false;
+    if (mode === 'car' && (no(t.motorcar) || no(t.motor_vehicle))) return false;
+    if (mode === 'motorbike' && no(t.motorcycle)) return false;
+    if (mode === 'bike' && no(t.bicycle)) return false;
+    if (mode === 'horse' && no(t.horse)) return false;
+    return true;
+  }
+
+  // ---------- loading lanes ----------
+  function buildQuery(b, tracks) {
+    const bb = `${b.getSouth()},${b.getWest()},${b.getNorth()},${b.getEast()}`;
+    return `[out:json][timeout:90];(
+      way["designation"~"^(byway_open_to_all_traffic|byway|restricted_byway|unclassified_county_road|unsurfaced_unclassified_road|unclassified_highway|ucr)$"](${bb});
+      way["highway"="byway"](${bb});
+      ${tracks ? `way["highway"="track"]["motor_vehicle"~"^(yes|permissive|designated)$"](${bb});` : ''}
+    );out body geom;`;
+  }
+
+  async function fetchOverpass(q) {
+    let lastErr;
+    for (const url of OVERPASS) {
+      try {
+        const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+        if (!r.ok) throw new Error('Lane server replied ' + r.status);
+        return await r.json();
+      } catch (e) { lastErr = e; }
+    }
+    throw lastErr;
+  }
+
+  // Join OSM ways that meet end-to-end with the same lane type, so one tap picks the whole lane.
+  function stitch(ways, make = makeLane) {
+    const parent = new Map(ways.map(w => [w.id, w.id]));
+    const find = x => { while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); } return x; };
+    const endIdx = new Map(); // nodeId -> [{w, kind}]
+    for (const w of ways) for (const n of [w.nodes[0], w.nodes[w.nodes.length - 1]]) {
+      if (!endIdx.has(n)) endIdx.set(n, []);
+      endIdx.get(n).push(w);
+    }
+    const midNodes = new Set();
+    for (const w of ways) for (let i = 1; i < w.nodes.length - 1; i++) midNodes.add(w.nodes[i]);
+    for (const [n, ws] of endIdx) {
+      if (ws.length === 2 && !midNodes.has(n) && ws[0].kind === ws[1].kind && ws[0].id !== ws[1].id
+          && (ws[0].tags.name || '') === (ws[1].tags.name || '')) {
+        parent.set(find(ws[0].id), find(ws[1].id));
+      }
+    }
+    const groups = new Map();
+    for (const w of ways) { const r = find(w.id); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(w); }
+
+    const out = [];
+    for (const g of groups.values()) {
+      // Walk the chain from an end that only one way touches.
+      const deg = new Map();
+      for (const w of g) for (const n of [w.nodes[0], w.nodes.at(-1)]) deg.set(n, (deg.get(n) || 0) + 1);
+      let cur = g.find(w => deg.get(w.nodes[0]) === 1 || deg.get(w.nodes.at(-1)) === 1) || g[0];
+      let node = deg.get(cur.nodes.at(-1)) === 1 && deg.get(cur.nodes[0]) !== 1 ? cur.nodes.at(-1) : cur.nodes[0];
+      const used = new Set(); let coords = [];
+      while (cur && !used.has(cur.id)) {
+        used.add(cur.id);
+        let pts = cur.geometry.map(p => [p.lat, p.lon]);
+        if (cur.nodes[0] !== node) pts.reverse();
+        coords = coords.length ? coords.concat(pts.slice(1)) : pts;
+        node = cur.nodes[0] === node ? cur.nodes.at(-1) : cur.nodes[0];
+        cur = g.find(w => !used.has(w.id) && (w.nodes[0] === node || w.nodes.at(-1) === node));
+      }
+      // Any leftover pieces (shouldn't happen for a simple chain) become their own lanes.
+      for (const w of g) if (!used.has(w.id)) out.push(make([w], w.geometry.map(p => [p.lat, p.lon])));
+      out.push(make(g.filter(w => used.has(w.id)), coords));
+    }
+    return out;
+  }
+  function makeLane(ws, coords) {
+    const t = ws[0].tags;
+    const id = 'w' + Math.min(...ws.map(w => w.id));
+    return {
+      id, src: 'osm', kind: ws[0].kind, coords: coords.map(([a, b]) => [+a.toFixed(6), +b.toFixed(6)]),
+      len: lineLen(coords),
+      name: t.name || t.prow_ref || t.ref || t.designation_ref || null,
+      tags: pick(t, ['designation', 'highway', 'surface', 'tracktype', 'motor_vehicle', 'motorcar', 'motorcycle', 'access', 'vehicle', 'bicycle', 'horse', 'prow_ref', 'ref', 'name', 'seasonal', 'note', 'description', 'width']),
+      osm: ws.map(w => w.id),
+    };
+  }
+  const pick = (o, ks) => Object.fromEntries(ks.filter(k => o[k] != null).map(k => [k, o[k]]));
+
+  async function loadOsm(b) {
+    const data = await fetchOverpass(buildQuery(b, $('incTracks').checked));
+    const ways = data.elements.filter(e => e.type === 'way' && e.geometry?.length > 1)
+      .map(w => ({ ...w, tags: w.tags || {}, kind: classify(w.tags || {}) }));
+    return stitch(ways);
+  }
+
+  async function loadLanes() {
+    if (webZoom() < MIN_ZOOM - 0.5) { setStatus(`Zoom in a bit more to load lanes (at least level ${MIN_ZOOM}).`, true); return; }
+    $('load').disabled = true;
+    setStatus('Loading lanes…');
+    const res = await loadArea(map.getBounds());
+    $('load').disabled = false;
+    if (res.error) { setStatus(res.error, true); return; }
+    setStatus(res.found.length
+      ? `Loaded ${res.msgs.join(' and ')}. ${res.usable} lanes are usable for your travel mode. Tap one to add it.`
+      : 'No green lanes found in this area. Try zooming out or moving the map.', res.failed);
+    update();
+  }
+
+  // Load lanes for an area from the ticked sources and merge them in. Used by the map view and the planner.
+  async function loadArea(b) {
+    const useOsm = $('srcOsm').checked, useCouncil = $('srcCouncil').checked && council;
+    if (!useOsm && !useCouncil) return { error: 'Tick at least one source to load lanes from.' };
+    const [osmRes, cRes] = await Promise.allSettled([useOsm ? loadOsm(b) : [], useCouncil ? loadCouncil(b) : []]);
+    const msgs = [], found = [];
+    let failed = false;
+    if (osmRes.status === 'fulfilled') { found.push(...osmRes.value); if (useOsm) msgs.push(`${osmRes.value.length} from OpenStreetMap`); }
+    else { failed = true; msgs.push('OpenStreetMap failed (' + osmRes.reason.message + ')'); }
+    if (cRes.status === 'fulfilled') {
+      found.push(...cRes.value);
+      if (useCouncil) { msgs.push(`${cRes.value.length} from the council`); councilAreas.push([b.getSouth(), b.getWest(), b.getNorth(), b.getEast()]); }
+    } else { failed = true; msgs.push('Council data failed (' + cRes.reason.message + ')'); }
+    // Keep route lanes and file imports; replace the rest with the fresh view.
+    const keep = new Map(route.map(r => [r.id, lanes.get(r.id)]));
+    for (const l of lanes.values()) if (l.file) keep.set(l.id, l);
+    if (!found.length && failed) return { error: 'Could not load lanes. ' + msgs.join('. ') + '. Try again in a minute.' };
+    lanes = keep;
+    for (const l of found) if (!lanes.has(l.id)) lanes.set(l.id, l);
+    runChecks();
+    const usable = found.filter(l => allowedFor(l, modeSel.value) && !l.dup).length;
+    return { found, msgs, failed, usable };
+  }
+
+  function setStatus(msg, err) { const s = $('status'); s.textContent = msg; s.className = err ? 'err' : ''; }
+
+  // ---------- drawing ----------
+  function drawLanes() {
+    laneLayer.clearLayers();
+    const mode = modeSel.value;
+    const inRoute = new Set(route.map(r => r.id));
+    for (const lane of lanes.values()) {
+      if (!visible(lane, mode) && !inRoute.has(lane.id)) continue;
+      const ok = allowedFor(lane, mode);
+      const sel = inRoute.has(lane.id);
+      const color = css(KIND[lane.kind][0]);
+      if (lane.status === 'check') L.polyline(lane.coords, { color: css('--check'), weight: 13, opacity: .75, interactive: false }).addTo(laneLayer);
+      if (sel) L.polyline(lane.coords, { color: '#000', weight: 10, opacity: .25, interactive: false }).addTo(laneLayer);
+      const w = lane.src === 'council' ? 6 : 4;
+      const pl = L.polyline(lane.coords, { color, weight: sel ? w + 2 : w, opacity: ok ? .9 : .35, dashArray: ok ? null : '2 8' }).addTo(laneLayer);
+      // Wide invisible line makes lanes easy to tap on a phone.
+      const hit = L.polyline(lane.coords, { color: '#000', weight: 18, opacity: 0 }).addTo(laneLayer);
+      const open = e => { if (!pickMode) openLanePopup(lane, e.latlng); }; // while picking a point, the map handles the tap
+      pl.on('click', open); hit.on('click', open);
+    }
+  }
+
+  function laneTitle(l) { return l.name || KIND[l.kind][1]; }
+  // Hide OSM lanes the council data already covers, and bridleways when travelling by motor.
+  const visible = (l, mode) => !l.dup && !(MOTOR.has(mode) && l.kind === 'bw');
+  function badge(l) {
+    if (l.status === 'check') return '<span class="badge check">Check: sources disagree</span>';
+    if (l.status === 'ok') return `<span class="badge ok">${l.src === 'council' ? 'Council record' + (l.agree ? ' + OSM' : '') : 'Matches council'}</span>`;
+    if (l.src === 'imp') return '<span class="badge unv">Your file</span>';
+    return '<span class="badge unv">OSM only, unverified</span>';
+  }
+
+  function openLanePopup(lane, latlng) {
+    const t = lane.tags || {}, ok = allowedFor(lane, modeSel.value);
+    const inRoute = route.some(r => r.id === lane.id);
+    const div = document.createElement('div');
+    const rows = [
+      `<b>${esc(laneTitle(lane))}</b>`,
+      `${KIND[lane.kind][1]} · ${km(lane.len)} km`,
+      `Source: ${esc(SRC[lane.src] || 'OpenStreetMap')}${lane.council ? ' (' + esc(lane.council) + ')' : ''} ${badge(lane)}`,
+      lane.note ? `<span style="color:${lane.status === 'check' ? css('--warn') : 'inherit'}">${esc(lane.note)}</span>` : '',
+      t.surface ? `Surface: ${esc(t.surface)}` : '',
+      t.tracktype ? `Track grade: ${esc(t.tracktype)}` : '',
+      t.seasonal ? `Seasonal: ${esc(t.seasonal)}` : '',
+      t.note || t.description ? `<i>${esc(t.note || t.description)}</i>` : '',
+      ok ? '' : `<span style="color:${css('--danger')}">Not open to your travel mode, according to the map data.</span>`,
+      lane.file ? `From file: ${esc(lane.file)}` : '',
+      lane.osm?.length ? `<a href="https://www.openstreetmap.org/way/${lane.osm[0]}" target="_blank" rel="noopener">View on OpenStreetMap</a>` : '',
+    ].filter(Boolean);
+    div.innerHTML = rows.join('<br>');
+    const btn = document.createElement('button');
+    btn.className = 'primary';
+    btn.textContent = inRoute ? 'Remove from route' : 'Add to route';
+    btn.onclick = () => { inRoute ? removeLane(lane.id) : addLane(lane.id); map.closePopup(); };
+    div.append(document.createElement('br'), btn);
+    L.popup().setLatLng(latlng).setContent(div).openOn(map);
+  }
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  // ---------- route building ----------
+  function addLane(id) {
+    if (route.some(r => r.id === id)) return;
+    route.push({ id, rev: false });
+    orient();
+    update();
+  }
+  function removeLane(id) { route = route.filter(r => r.id !== id); orient(); update(); }
+
+  // Pick the direction for each lane so the gaps between them (and to the start and finish) are as short as possible.
+  function orient() {
+    const n = route.length;
+    const st = anchors.start?.pt, en = anchors.end?.pt;
+    if (!n || (n < 2 && !st && !en)) return;
+    const L_ = route.map(r => lanes.get(r.id));
+    const loop = $('loop').checked;
+    let best = null;
+    for (const firstRev of [false, true]) {
+      const head = st ? dist(st, ends(L_[0], firstRev)[0]) : 0;
+      let cost = [[firstRev ? Infinity : head, firstRev ? head : Infinity]];
+      const back = [];
+      for (let i = 1; i < n; i++) {
+        const c = [Infinity, Infinity], b = [0, 0];
+        for (const r of [0, 1]) for (const p of [0, 1]) {
+          const v = cost[i - 1][p] + dist(ends(L_[i - 1], !!p)[1], ends(L_[i], !!r)[0]);
+          if (v < c[r]) { c[r] = v; b[r] = p; }
+        }
+        cost.push(c); back.push(b);
+      }
+      for (const r of [0, 1]) {
+        const tailEnd = ends(L_[n - 1], !!r)[1];
+        const total = cost[n - 1][r] + (loop ? dist(tailEnd, st || ends(L_[0], firstRev)[0]) : en ? dist(tailEnd, en) : 0);
+        if (!best || total < best.total) {
+          const revs = [r];
+          for (let i = n - 2; i >= 0; i--) revs.unshift(back[i][revs[0]]);
+          best = { total, revs };
+        }
+      }
+    }
+    best.revs.forEach((r, i) => route[i].rev = !!r);
+  }
+
+  // Reorder lanes (nearest neighbour + 2-opt) to keep road links short.
+  function optimise() {
+    if (route.length < 3) { orient(); update(); return; }
+    const L_ = route.map(r => lanes.get(r.id));
+    const mid = l => l.coords[Math.floor(l.coords.length / 2)];
+    const near = (a, b) => Math.min(...ends(a, false).flatMap(x => ends(b, false).map(y => dist(x, y))));
+    // With a start point, begin with the lane closest to it.
+    const st = anchors.start?.pt;
+    const first = st ? L_.reduce((bi, l, i) => Math.min(...ends(l, false).map(e => dist(st, e))) < Math.min(...ends(L_[bi], false).map(e => dist(st, e))) ? i : bi, 0) : 0;
+    const order = [first], left = new Set(L_.map((_, i) => i).filter(i => i !== first));
+    while (left.size) {
+      const last = L_[order.at(-1)];
+      let bi = -1, bd = Infinity;
+      for (const i of left) { const d = near(last, L_[i]); if (d < bd) { bd = d; bi = i; } }
+      order.push(bi); left.delete(bi);
+    }
+    const tourLen = o => o.reduce((s, x, i) => i ? s + dist(mid(L_[o[i - 1]]), mid(L_[x])) : 0, 0);
+    let improved = true;
+    while (improved) {
+      improved = false;
+      for (let i = 1; i < order.length - 1; i++) for (let j = i + 1; j < order.length; j++) {
+        const cand = order.slice(0, i).concat(order.slice(i, j + 1).reverse(), order.slice(j + 1));
+        if (tourLen(cand) + 1 < tourLen(order)) { order.splice(0, order.length, ...cand); improved = true; }
+      }
+    }
+    route = order.map(i => route[i]);
+    orient();
+    update();
+  }
+
+  async function connector(a, b) {
+    const key = `${modeSel.value}|${a}|${b}`;
+    if (connCache.has(key)) return connCache.get(key);
+    const straight = { coords: [a, b], dist: dist(a, b), routed: false };
+    if (dist(a, b) < 30) { connCache.set(key, straight); return straight; }
+    try {
+      const url = ROUTERS[MODE_ROUTER[modeSel.value]] + `${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson`;
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(r.status);
+      const j = await r.json();
+      const rt = j.routes?.[0];
+      if (!rt) throw new Error('no route');
+      const res = { coords: [a, ...rt.geometry.coordinates.map(([x, y]) => [y, x]), b], dist: rt.distance, routed: true };
+      connCache.set(key, res);
+      return res;
+    } catch {
+      return straight; // not cached, so it retries next time
+    }
+  }
+
+  // The road links the route needs, in order. `at` is the index of the lane the link leads into
+  // (route.length means the link after the last lane).
+  function plannedPairs() {
+    const parts = route.map(r => ({ lane: lanes.get(r.id), rev: r.rev }));
+    const n = parts.length, loop = $('loop').checked, pairs = [];
+    if (!n) return pairs;
+    const st = anchors.start?.pt;
+    const s = i => ends(parts[i].lane, parts[i].rev)[0], e = i => ends(parts[i].lane, parts[i].rev)[1];
+    if (st) pairs.push({ at: 0, a: st, b: s(0), label: `from ${anchors.start.name}` });
+    for (let i = 1; i < n; i++) pairs.push({ at: i, a: e(i - 1), b: s(i), label: 'road link' });
+    if (loop && (st || n > 1)) pairs.push({ at: n, a: e(n - 1), b: st || s(0), label: `back to ${st ? anchors.start.name : 'the start'}` });
+    else if (!loop && anchors.end) pairs.push({ at: n, a: e(n - 1), b: anchors.end.pt, label: `to ${anchors.end.name}` });
+    return pairs;
+  }
+
+  function anchorMarker(which) {
+    const a = anchors[which];
+    if (!a) return;
+    const html = `<div style="background:${which === 'start' ? css('--accent') : css('--danger')};color:#fff;border-radius:12px;padding:2px 7px;font:600 12px system-ui;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);white-space:nowrap">${which === 'start' ? 'Start' : 'Finish'}</div>`;
+    const m = L.marker(a.pt, { draggable: true, title: `${which === 'start' ? 'Start' : 'Finish'}: ${a.name}. Drag to move.`, icon: L.divIcon({ className: '', html, iconSize: [50, 22], iconAnchor: [25, 11] }) }).addTo(routeLayer);
+    m.on('dragend', () => { const p = m.getLatLng(); setAnchor(which, { name: 'point on map', pt: [+p.lat.toFixed(6), +p.lng.toFixed(6)] }); });
+  }
+
+  async function update() {
+    save();
+    drawLanes();
+    renderList(null);
+    suggest();
+    const token = ++renderToken;
+    routeLayer.clearLayers();
+    anchorMarker('start');
+    if (!$('loop').checked) anchorMarker('end');
+    const parts = route.map(r => ({ lane: lanes.get(r.id), rev: r.rev }));
+    const pairs = plannedPairs();
+    const rs = $('routeStatus');
+    rs.textContent = pairs.length ? 'Linking lanes along the roads…' : '';
+    const conns = (await Promise.all(pairs.map(p => connector(p.a, p.b)))).map((c, i) => ({ ...c, at: pairs[i].at, label: pairs[i].label }));
+    if (token !== renderToken) return;
+    if (pairs.length) rs.textContent = conns.every(c => c.routed || c.dist < 30) ? 'Route linked.' : 'Some links could not be routed and are shown as straight lines.';
+    conns.forEach(c => L.polyline(c.coords, { color: css('--link'), weight: 4, dashArray: '6 6', opacity: .9 }).addTo(routeLayer));
+    parts.forEach((p, i) => {
+      const s = ends(p.lane, p.rev)[0];
+      L.marker(s, { icon: L.divIcon({ className: '', html: `<span class="num">${i + 1}</span>`, iconSize: [22, 22], iconAnchor: [11, 11] }) }).addTo(routeLayer);
+      // direction arrow at the middle
+      const c = oriented(p.lane, p.rev), m = Math.floor((c.length - 1) / 2), m2 = m + 1;
+      if (m2 < c.length) {
+        const ang = Math.atan2(c[m2][1] - c[m][1], c[m2][0] - c[m][0]) * 180 / Math.PI;
+        L.marker([(c[m][0] + c[m2][0]) / 2, (c[m][1] + c[m2][1]) / 2], { interactive: false, icon: L.divIcon({ className: '', html: `<svg width="18" height="18" viewBox="-9 -9 18 18" style="transform:rotate(${ang}deg);display:block" aria-hidden="true"><path d="M0,-7.5 L5.5,6.5 L0,3 L-5.5,6.5 Z" fill="#111" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>`, iconSize: [18, 18], iconAnchor: [9, 9] }) }).addTo(routeLayer);
+      }
+    });
+    renderList(conns);
+    lastConns = conns;
+  }
+  let lastConns = [];
+
+  function renderList(conns) {
+    const ol = $('route');
+    ol.innerHTML = '';
+    $('emptyHint').hidden = route.length > 0;
+    let laneM = 0, roadM = 0;
+    const pairs = plannedPairs();
+    const linkRow = (p, idx) => {
+      const c = conns?.[idx];
+      const li = document.createElement('li');
+      li.className = 'connector';
+      const what = p.label === 'road link' ? (c && !c.routed && c.dist >= 30 ? 'straight-line gap (no road route found)' : 'road link') : p.label;
+      li.textContent = c ? `↓ ${what} · ${km(c.dist)} km` : `↓ ${what}: linking…`;
+      if (c) roadM += c.dist;
+      ol.append(li);
+    };
+    const anchorRow = which => {
+      const a = anchors[which];
+      const li = document.createElement('li');
+      li.className = 'connector';
+      li.style.borderStyle = 'solid';
+      li.innerHTML = `<div class="lane-head"><b>${which === 'start' ? 'Start' : 'Finish'}: ${esc(a.name)}</b></div>`;
+      const b = document.createElement('button');
+      b.className = 'mini'; b.textContent = '✕'; b.title = b.ariaLabel = `Remove the ${which}`;
+      b.onclick = () => setAnchor(which, null);
+      li.querySelector('.lane-head').append(b);
+      ol.append(li);
+    };
+    if (anchors.start) anchorRow('start');
+    route.forEach((r, i) => {
+      const lane = lanes.get(r.id);
+      laneM += lane.len;
+      pairs.forEach((p, idx) => { if (p.at === i) linkRow(p, idx); });
+      const li = document.createElement('li');
+      li.innerHTML = `<div class="lane-head"><span class="num">${i + 1}</span><b title="${esc(laneTitle(lane))}">${esc(laneTitle(lane))}</b><span class="muted">${km(lane.len)} km</span></div>`;
+      const row = document.createElement('div'); row.className = 'row';
+      const mk = (txt, title, fn, dis) => { const b = document.createElement('button'); b.className = 'mini'; b.textContent = txt; b.title = title; b.setAttribute('aria-label', title); b.disabled = !!dis; b.onclick = fn; row.append(b); };
+      mk('↑', 'Move up', () => { [route[i - 1], route[i]] = [route[i], route[i - 1]]; orient(); update(); }, i === 0);
+      mk('↓', 'Move down', () => { [route[i + 1], route[i]] = [route[i], route[i + 1]]; orient(); update(); }, i === route.length - 1);
+      mk('⇄', 'Reverse direction', () => { r.rev = !r.rev; update(); });
+      mk('Zoom', 'Zoom to this lane', () => map.fitBounds(L.latLngBounds(lane.coords), { padding: [40, 40] }));
+      mk('✕', 'Remove from route', () => removeLane(r.id));
+      li.append(row);
+      ol.append(li);
+    });
+    pairs.forEach((p, idx) => { if (p.at === route.length) linkRow(p, idx); });
+    if (anchors.end && !$('loop').checked) anchorRow('end');
+    $('sLane').textContent = km(laneM);
+    $('sRoad').textContent = conns ? km(roadM) : '…';
+    $('sTotal').textContent = conns ? km(laneM + roadM) : '…';
+    $('gpx').disabled = $('gpxOS').disabled = $('gpxShare').disabled = $('clear').disabled = route.length === 0;
+    renderChecks();
+  }
+
+  // Suggest the closest usable lanes to the end of the route.
+  function suggest() {
+    const box = $('suggest');
+    box.innerHTML = '';
+    if (!route.length) { $('suggestBox').hidden = true; return; }
+    const last = route.at(-1), endPt = ends(lanes.get(last.id), last.rev)[1];
+    const inRoute = new Set(route.map(r => r.id));
+    const cands = [...lanes.values()].filter(l => !inRoute.has(l.id) && allowedFor(l, modeSel.value) && visible(l, modeSel.value))
+      .map(l => ({ l, d: Math.min(dist(endPt, l.coords[0]), dist(endPt, l.coords.at(-1))) }))
+      .sort((a, b) => a.d - b.d).slice(0, 5);
+    $('suggestBox').hidden = cands.length === 0;
+    for (const { l, d } of cands) {
+      const b = document.createElement('button');
+      b.innerHTML = `<b>${esc(laneTitle(l))}</b> <span class="muted">· ${km(l.len)} km lane, ${km(d)} km away</span>`;
+      b.onclick = () => addLane(l.id);
+      b.onmouseenter = () => hl(l, true); b.onmouseleave = () => hl(l, false);
+      box.append(b);
+    }
+  }
+  let hlLayer = null;
+  function hl(l, on) {
+    if (hlLayer) { map.removeLayer(hlLayer); hlLayer = null; }
+    if (on) hlLayer = L.polyline(l.coords, { color: '#facc15', weight: 12, opacity: .7, interactive: false }).addTo(map);
+  }
+
+  // ---------- GPX ----------
+  const gpxPt = (p, tag) => `<${tag} lat="${p[0]}" lon="${p[1]}"></${tag}>`;
+  const gpxDoc = (name, inner) => `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Green Lane Linker" xmlns="http://www.topografix.com/GPX/1/1">
+<metadata><name>${esc(name)}</name><time>${new Date().toISOString()}</time></metadata>
+${inner}
+</gpx>`;
+  function routeSegs() {
+    const segs = [];
+    const links = at => lastConns.filter(c => c.at === at).forEach(c => segs.push({ name: c.label === 'road link' ? 'Road link' : 'Road link ' + c.label, pts: c.coords }));
+    route.forEach((r, i) => {
+      const lane = lanes.get(r.id);
+      links(i);
+      segs.push({ name: laneTitle(lane), pts: oriented(lane, r.rev) });
+    });
+    links(route.length);
+    return segs;
+  }
+  function routeName() {
+    const total = route.reduce((s, r) => s + lanes.get(r.id).len, 0) + lastConns.reduce((s, c) => s + (c?.dist || 0), 0);
+    const loop = $('loop').checked, st = anchors.start, en = anchors.end;
+    if (st && loop) return `Green lanes: circular from ${st.name} (${km(total)} km)`;
+    if (st && en) return `Green lanes: ${st.name} to ${en.name} (${km(total)} km)`;
+    return `Green lanes: ${laneTitle(lanes.get(route[0].id))}${route.length > 1 ? ' to ' + laneTitle(lanes.get(route.at(-1).id)) : ''} (${km(total)} km)`;
+  }
+  // Douglas–Peucker simplification in metres, so imports stay small and smooth.
+  function simplify(pts, tol) {
+    if (pts.length < 3) return pts;
+    const lat0 = pts[0][0] * Math.PI / 180, kx = 111320 * Math.cos(lat0), ky = 110540;
+    const xy = pts.map(p => [p[1] * kx, p[0] * ky]);
+    const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+    const stack = [[0, pts.length - 1]];
+    while (stack.length) {
+      const [s, e] = stack.pop();
+      let md = 0, mi = -1;
+      for (let i = s + 1; i < e; i++) { const d = segDist(xy[i], xy[s], xy[e]); if (d > md) { md = d; mi = i; } }
+      if (md > tol) { keep[mi] = 1; stack.push([s, mi], [mi, e]); }
+    }
+    return pts.filter((_, i) => keep[i]);
+  }
+  function segDist(p, a, b) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+    return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+  }
+  // OS Maps-friendly: one track, one segment, no waypoints, kept under 2,000 points.
+  function gpxForOS() {
+    const full = [];
+    for (const s of routeSegs()) for (const p of s.pts) {
+      const last = full.at(-1);
+      if (!last || last[0] !== p[0] || last[1] !== p[1]) full.push(p);
+    }
+    let tol = 2, pts = simplify(full, tol);
+    while (pts.length > 2000) pts = simplify(full, tol *= 2);
+    const name = routeName();
+    return gpxDoc(name, `<trk><name>${esc(name)}</name><trkseg>\n${pts.map(p => gpxPt(p, 'trkpt')).join('\n')}\n</trkseg></trk>`);
+  }
+  function gpxFull() {
+    const segs = routeSegs(), name = routeName();
+    const wpts = route.map((r, i) => {
+      const lane = lanes.get(r.id), s = ends(lane, r.rev)[0];
+      return `<wpt lat="${s[0]}" lon="${s[1]}"><name>${i + 1}. ${esc(laneTitle(lane))}</name><desc>${esc(KIND[lane.kind][1])}, ${esc(SRC[lane.src] || '')}</desc></wpt>`;
+    }).join('\n');
+    return gpxDoc(name, `${wpts}
+<trk><name>${esc(name)}</name>
+${segs.map(s => `<trkseg>\n${s.pts.map(p => gpxPt(p, 'trkpt')).join('\n')}\n</trkseg>`).join('\n')}
+</trk>`);
+  }
+  function gpxLanesInView() {
+    const b = map.getBounds(), mode = modeSel.value;
+    const ls = [...lanes.values()].filter(l => visible(l, mode) && allowedFor(l, mode) && l.coords.some(c => b.contains(c)));
+    if (!ls.length) return null;
+    return gpxDoc('Green lanes in view', ls.map(l => `<trk><name>${esc(laneTitle(l))}</name><desc>${esc(KIND[l.kind][1])} · ${esc(SRC[l.src] || '')}${l.status === 'check' ? ' · CHECK: sources disagree' : ''}</desc><type>${l.kind}</type><trkseg>\n${l.coords.map(p => gpxPt(p, 'trkpt')).join('\n')}\n</trkseg></trk>`).join('\n'));
+  }
+  const fileName = s => s.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').slice(0, 60).toLowerCase() + '.gpx';
+  function download(name, body) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([body], { type: 'application/gpx+xml' }));
+    a.download = name;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  // Phones: hand the file straight to OS Maps or another app through the share sheet.
+  const canShareFiles = (() => { try { return !!navigator.canShare?.({ files: [new File(['x'], 'x.gpx', { type: 'application/gpx+xml' })] }); } catch { return false; } })();
+  async function shareRoute() {
+    const name = routeName(), body = gpxForOS();
+    const file = new File([body], fileName(name), { type: 'application/gpx+xml' });
+    try { await navigator.share({ files: [file], title: name }); }
+    catch (e) { if (e.name !== 'AbortError') download(file.name, body); }
+  }
+
+  // ---------- importing files (TRF routes, GPX, KML, GeoJSON) ----------
+  function parseFile(name, text) {
+    const lines = []; // [{name, coords}]
+    const lower = name.toLowerCase();
+    if (lower.endsWith('.json') || lower.endsWith('.geojson') || /^\s*\{/.test(text)) {
+      const gj = JSON.parse(text);
+      const feats = gj.type === 'FeatureCollection' ? gj.features : gj.type === 'Feature' ? [gj] : [{ geometry: gj, properties: {} }];
+      for (const f of feats) {
+        const g = f.geometry, nm = f.properties?.name || f.properties?.title || null;
+        if (!g) continue;
+        const parts = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+        for (const p of parts) lines.push({ name: nm, props: f.properties || {}, coords: p.map(([x, y]) => [y, x]) });
+      }
+    } else {
+      const doc = new DOMParser().parseFromString(text, 'application/xml');
+      if (doc.querySelector('parsererror')) throw new Error('not valid GPX or KML');
+      const child = (el, n) => [...el.children].find(c => c.localName === n)?.textContent.trim() || '';
+      const nameOf = el => child(el, 'name') || null;
+      const textOf = el => [child(el, 'name'), child(el, 'desc'), child(el, 'type'), child(el, 'description')].filter(Boolean).join(' ');
+      const byTag = (el, t) => [...el.getElementsByTagNameNS('*', t)];
+      // GPX tracks and routes
+      for (const trk of byTag(doc, 'trk')) for (const seg of byTag(trk, 'trkseg'))
+        lines.push({ name: nameOf(trk), text: textOf(trk), coords: byTag(seg, 'trkpt').map(p => [+p.getAttribute('lat'), +p.getAttribute('lon')]) });
+      for (const rte of byTag(doc, 'rte'))
+        lines.push({ name: nameOf(rte), text: textOf(rte), coords: byTag(rte, 'rtept').map(p => [+p.getAttribute('lat'), +p.getAttribute('lon')]) });
+      // KML LineStrings
+      for (const ls of byTag(doc, 'LineString')) {
+        const pm = ls.closest('Placemark') || ls.parentElement;
+        const props = {};
+        if (pm) for (const d of byTag(pm, 'Data')) props[d.getAttribute('name')] = child(d, 'value');
+        if (pm) for (const d of byTag(pm, 'SimpleData')) props[d.getAttribute('name')] = d.textContent.trim();
+        const coords = (byTag(ls, 'coordinates')[0]?.textContent || '').trim().split(/\s+/).map(s => s.split(',').map(Number)).map(([x, y]) => [y, x]);
+        lines.push({ name: pm ? nameOf(pm) : null, text: pm ? textOf(pm) : '', props, coords });
+      }
+    }
+    return lines.filter(l => l.coords.length > 1 && l.coords.every(p => isFinite(p[0]) && isFinite(p[1])));
+  }
+
+  async function importFiles(files) {
+    let routes = 0, councilN = 0, skipped = 0; const bounds = L.latLngBounds([]);
+    for (const f of files) {
+      try {
+        const lines = parseFile(f.name, await f.text());
+        const fileKind = prowKindLoose(f.name);
+        const councilFeats = [];
+        lines.forEach((ln, i) => {
+          const kind = classifyPRoW(ln.props, null) || (ln.text ? prowKind(ln.name || '') || prowKindLoose(ln.text) : null) || fileKind;
+          const coords = ln.coords.map(([a, b]) => [+a.toFixed(6), +b.toFixed(6)]);
+          coords.forEach(c => bounds.extend(c));
+          if (kind === 'fp') { skipped++; return; }
+          if (kind) { // a rights-of-way file (council or rowmaps)
+            councilFeats.push({ _kind: kind, properties: { ...(ln.props || {}), ...(ln.name && !ln.props?.name ? { name: ln.name } : {}) }, geometry: { type: 'LineString', coordinates: coords.map(([a, b]) => [b, a]) } });
+            return;
+          }
+          const id = 'imp-' + Date.now().toString(36) + '-' + routes;
+          lanes.set(id, { id, src: 'imp', kind: 'imp', coords, len: lineLen(coords), name: ln.name || `${f.name.replace(/\.\w+$/, '')}${lines.length > 1 ? ' #' + (i + 1) : ''}`, tags: {}, osm: [], file: f.name });
+          routes++;
+        });
+        if (councilFeats.length) {
+          const cl = featuresToLanes(councilFeats, { council: f.name, file: f.name });
+          cl.forEach(l => lanes.set(l.id, l));
+          councilN += cl.length;
+          const fb = L.latLngBounds(councilFeats.flatMap(ft => ft.geometry.coordinates.map(([x, y]) => [y, x])));
+          councilAreas.push([fb.getSouth(), fb.getWest(), fb.getNorth(), fb.getEast()]);
+        }
+      } catch (e) { setStatus(`Could not read ${f.name}: ${e.message}`, true); return; }
+    }
+    if (!routes && !councilN) { setStatus(skipped ? 'That file only had footpaths, which are not open to vehicles, bikes or horses.' : 'No tracks or routes were found in that file.', true); return; }
+    const parts = [];
+    if (councilN) parts.push(`${councilN} rights-of-way lane${councilN > 1 ? 's' : ''}`);
+    if (routes) parts.push(`${routes} route${routes > 1 ? 's' : ''}`);
+    setStatus(`Imported ${parts.join(' and ')}${skipped ? ` (skipped ${skipped} footpaths)` : ''}. Tap one on the map to add it to your route.`);
+    runChecks();
+    if (bounds.isValid()) map.fitBounds(bounds, { padding: [40, 40] });
+    update();
+  }
+
+  // ---------- council rights-of-way data ----------
+  let council = (() => { try { return JSON.parse(getPref('council')); } catch { return null; } })();
+  let councilAreas = Array.isArray(saved?.councilAreas) ? saved.councilAreas : [];
+  const gjCache = new Map();
+  const ND_URL = 'https://gis.northumberland.gov.uk/arcgis/rest/services/LiveServices/PROW/MapServer';
+
+  function prowKind(v) {
+    const s = String(v ?? '').trim();
+    if (!s) return null;
+    if (/byway open to all traffic|\bB\.?O\.?A\.?T\.?s?\b/i.test(s) || /^BO(\b|\d)/.test(s) || /^byways?$/i.test(s)) return 'boat';
+    if (/restricted byway/i.test(s) || /^(RB|Re)(\b|\d)/.test(s) || /^restricted$/i.test(s)) return 'rb';
+    if (/bridle ?way/i.test(s) || /^(BR|Br|BW)(\b|\d)/.test(s)) return 'bw';
+    if (/foot ?path/i.test(s) || /^(FP|Fo)(\b|\d)/.test(s)) return 'fp';
+    return null;
+  }
+  // Looser match for file and layer names, e.g. "ND_byways_open_to_all_traffic.geojson".
+  function prowKindLoose(s) {
+    s = String(s || '');
+    if (/byways?[ _-]*open|\bboats?\b|_boat|boat_/i.test(s)) return 'boat';
+    if (/restricted/i.test(s)) return 'rb';
+    if (/bridle/i.test(s)) return 'bw';
+    if (/footpath/i.test(s)) return 'fp';
+    return null;
+  }
+  function classifyPRoW(props, layerName) {
+    const entries = Object.entries(props || {}).filter(([, v]) => typeof v === 'string' || typeof v === 'number');
+    const keyed = entries.filter(([k]) => /type|status|class|categ|desig|kind|prow|row|desc/i.test(k));
+    for (const [, v] of keyed) { const k = prowKind(v); if (k) return k; }
+    for (const [, v] of entries) { const k = prowKind(v); if (k) return k; }
+    return layerName ? prowKind(layerName) || prowKindLoose(layerName) : null;
+  }
+  function prowRef(props) {
+    const ks = Object.keys(props || {}).filter(k => props[k] != null && String(props[k]).trim() !== '');
+    const k = ks.find(k => /^(prow_?ref|row_?ref|path_?ref|route_?ref|ref|path_?no|path_?number|route_?code|label|name)$/i.test(k))
+      || ks.find(k => /ref|path_?no|path_?num/i.test(k));
+    return k ? String(props[k]).trim().slice(0, 40) : null;
+  }
+  const hash = s => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
+
+  function featuresToLanes(feats, o) {
+    const ways = []; let n = 0;
+    const key = c => c[0].toFixed(5) + ',' + c[1].toFixed(5);
+    for (const f of feats) {
+      const g = f.geometry; if (!g) continue;
+      const kind = f._kind || classifyPRoW(f.properties, f._layer);
+      if (!['boat', 'rb', 'bw'].includes(kind)) continue;
+      const ref = prowRef(f.properties);
+      const parts = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+      for (const p of parts) {
+        if (p.length < 2) continue;
+        ways.push({ id: ++n, nodes: [key(p[0]), key(p.at(-1))], geometry: p.map(([x, y]) => ({ lat: y, lon: x })), tags: { name: ref || '' }, kind });
+      }
+    }
+    return stitch(ways, (ws, coords) => {
+      coords = coords.map(([a, b]) => [+a.toFixed(6), +b.toFixed(6)]);
+      const kind = ws[0].kind;
+      return { id: 'c' + hash(kind + coords[0] + coords.at(-1) + coords.length), src: 'council', kind, coords, len: lineLen(coords),
+        name: ws[0].tags.name || null, tags: {}, osm: [], council: o.council, ...(o.file ? { file: o.file } : {}) };
+    });
+  }
+
+  async function getJSON(url) {
+    let r;
+    try { r = await fetch(url); }
+    catch { throw new Error("the council's server would not let this app read its data. Download the council's file and add it with Import instead"); }
+    if (!r.ok) throw new Error('the server replied ' + r.status);
+    try { return await r.json(); } catch { throw new Error("the server didn't send map data"); }
+  }
+
+  async function connectCouncil(raw) {
+    const url = raw.trim().replace(/[?#].*$/, '').replace(/\/+$/, '');
+    if (!/^https:\/\//i.test(url)) throw new Error('the link must start with https://');
+    const m = url.match(/^(.*\/(?:MapServer|FeatureServer))(?:\/(\d+))?$/i);
+    if (m) {
+      const info = await getJSON(url + '?f=json');
+      if (info.error) throw new Error(info.error.message || 'service not found');
+      const svcName = m[1].split('/').slice(-2, -1)[0];
+      if (m[2] != null) return { label: info.name || svcName, layers: [{ type: 'arcgis', url, name: info.name || '' }] };
+      const all = (info.layers || []).filter(l => !(l.subLayerIds?.length) && (!l.geometryType || /polyline/i.test(l.geometryType)));
+      let use = all.filter(l => /byway|bridle|right|prow|\brow\b|path|boat/i.test(l.name) && !/footpath|deposit|landowner|order|claim|applic|furniture|stile|gate|sign|bridge/i.test(l.name));
+      if (!use.length) use = all.slice(0, 1);
+      if (!use.length) throw new Error('no line layers were found in that service');
+      const title = [info.documentInfo?.Title, info.mapName].find(t => t && !/^layers?$/i.test(t));
+      return { label: title || svcName, layers: use.slice(0, 6).map(l => ({ type: 'arcgis', url: `${m[1]}/${l.id}`, name: l.name })) };
+    }
+    const oc = url.match(/^(.*\/collections\/[^/]+)(?:\/items)?$/);
+    if (oc) {
+      const info = await getJSON(oc[1] + '?f=json');
+      return { label: info.title || 'Council data', layers: [{ type: 'ogc', url: oc[1], name: info.title || '' }] };
+    }
+    const gj = await getJSON(url);
+    if (!Array.isArray(gj.features)) throw new Error("that link isn't a map service or a GeoJSON file");
+    gjCache.set(url, gj.features);
+    return { label: decodeURIComponent(url.split('/').pop()), layers: [{ type: 'geojson', url, name: decodeURIComponent(url.split('/').pop()) }] };
+  }
+
+  const esriToGeo = fs => fs.map(f => ({ properties: f.attributes, geometry: f.geometry?.paths ? { type: 'MultiLineString', coordinates: f.geometry.paths } : null }));
+  async function arcgisQuery(layerUrl, b) {
+    const feats = [];
+    const base = { where: '1=1', geometry: `${b.getWest()},${b.getSouth()},${b.getEast()},${b.getNorth()}`, geometryType: 'esriGeometryEnvelope',
+      inSR: '4326', spatialRel: 'esriSpatialRelIntersects', outFields: '*', outSR: '4326', returnGeometry: 'true' };
+    let offset = 0;
+    for (let page = 0; page < 10; page++) {
+      let j = await getJSON(`${layerUrl}/query?` + new URLSearchParams({ ...base, f: 'geojson', resultOffset: offset, resultRecordCount: 1000 }));
+      if (j.error || !Array.isArray(j.features)) { // older servers: no GeoJSON or no paging
+        j = await getJSON(`${layerUrl}/query?` + new URLSearchParams({ ...base, f: 'json' }));
+        if (j.error) throw new Error(j.error.message || 'the council query failed');
+        feats.push(...esriToGeo(j.features || []));
+        break;
+      }
+      feats.push(...j.features);
+      if (!(j.exceededTransferLimit || j.properties?.exceededTransferLimit) || !j.features.length) break;
+      offset += j.features.length;
+    }
+    return feats;
+  }
+  async function ogcQuery(colUrl, b) {
+    const feats = [];
+    let next = `${colUrl}/items?bbox=${b.getWest()},${b.getSouth()},${b.getEast()},${b.getNorth()}&limit=1000&f=json`;
+    for (let page = 0; next && page < 10; page++) {
+      const j = await getJSON(next);
+      feats.push(...(j.features || []));
+      next = j.links?.find(l => l.rel === 'next')?.href;
+    }
+    return feats;
+  }
+  async function geojsonQuery(url, b) {
+    let fs = gjCache.get(url);
+    if (!fs) { fs = (await getJSON(url)).features || []; gjCache.set(url, fs); }
+    const inB = c => c[1] >= b.getSouth() && c[1] <= b.getNorth() && c[0] >= b.getWest() && c[0] <= b.getEast();
+    return fs.filter(f => { const g = f.geometry; if (!g) return false; const cs = g.type === 'LineString' ? g.coordinates : g.type === 'MultiLineString' ? g.coordinates.flat() : []; return cs.some(inB); });
+  }
+  async function loadCouncil(b) {
+    const feats = [];
+    for (const layer of council.layers) {
+      const fs = layer.type === 'arcgis' ? await arcgisQuery(layer.url, b) : layer.type === 'ogc' ? await ogcQuery(layer.url, b) : await geojsonQuery(layer.url, b);
+      fs.forEach(f => { f._layer = layer.name; });
+      feats.push(...fs);
+    }
+    return featuresToLanes(feats, { council: council.label });
+  }
+  function showCouncil() {
+    $('srcCouncil').disabled = !council;
+    if (!council) $('srcCouncil').checked = false;
+    $('councilName').textContent = council ? council.label : 'not connected (set up below)';
+    $('councilOff').disabled = !council;
+    if (council) $('councilUrl').value = council.input || '';
+  }
+
+  // ---------- cross-checking OpenStreetMap against council data ----------
+  const CELL = 0.003; // grid cell in degrees for the spatial index
+  function buildIndex(ls) {
+    const grid = new Map();
+    for (const l of ls) for (let i = 1; i < l.coords.length; i++) {
+      const a = l.coords[i - 1], b = l.coords[i];
+      for (let y = Math.floor(Math.min(a[0], b[0]) / CELL); y <= Math.floor(Math.max(a[0], b[0]) / CELL); y++)
+        for (let x = Math.floor(Math.min(a[1], b[1]) / CELL); x <= Math.floor(Math.max(a[1], b[1]) / CELL); x++) {
+          const k = y + ',' + x;
+          if (!grid.has(k)) grid.set(k, []);
+          grid.get(k).push([a, b, l.kind]);
+        }
+    }
+    return grid;
+  }
+  function nearest(grid, p) {
+    const y = Math.floor(p[0] / CELL), x = Math.floor(p[1] / CELL);
+    const kx = 111320 * Math.cos(p[0] * Math.PI / 180), ky = 110540;
+    const xy = c => [(c[1] - p[1]) * kx, (c[0] - p[0]) * ky];
+    let best = { d: Infinity, kind: null };
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++)
+      for (const [a, b, kind] of grid.get((y + dy) + ',' + (x + dx)) || []) {
+        const d = segDist([0, 0], xy(a), xy(b));
+        if (d < best.d) best = { d, kind };
+      }
+    return best;
+  }
+  function samplePts(coords, step = 40) {
+    const out = [coords[0]];
+    for (let i = 1; i < coords.length; i++) {
+      const a = coords[i - 1], b = coords[i], n = Math.max(1, Math.round(dist(a, b) / step));
+      for (let j = 1; j <= n; j++) out.push([a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n]);
+    }
+    return out;
+  }
+  function compare(lane, grid, tol = 25) {
+    const pts = samplePts(lane.coords), kinds = {};
+    let hit = 0;
+    for (const p of pts) { const n = nearest(grid, p); if (n.d <= tol) { hit++; kinds[n.kind] = (kinds[n.kind] || 0) + 1; } }
+    const kind = Object.keys(kinds).sort((a, b) => kinds[b] - kinds[a])[0] || null;
+    return { frac: hit / pts.length, kind };
+  }
+  function inCouncilArea(l) {
+    const m = l.coords[Math.floor(l.coords.length / 2)];
+    return councilAreas.some(([s, w, n, e]) => m[0] >= s && m[0] <= n && m[1] >= w && m[1] <= e);
+  }
+  const lc = k => KIND[k][1].toLowerCase();
+  function runChecks() {
+    const all = [...lanes.values()];
+    const cl = all.filter(l => l.src === 'council'), ol = all.filter(l => l.src === 'osm');
+    for (const l of [...cl, ...ol]) { l.status = null; l.note = null; l.dup = false; l.agree = false; }
+    const cIdx = buildIndex(cl), oIdx = buildIndex(ol.filter(l => l.kind !== 'track'));
+    const UCR_NOTE = "UCR from OpenStreetMap. UCRs aren't in rights-of-way data, so check the council's list of streets.";
+    for (const l of ol) {
+      if (!cl.length || !inCouncilArea(l)) { l.note = l.kind === 'ucr' ? UCR_NOTE : 'From OpenStreetMap only. Connect council data to check it.'; continue; }
+      const c = compare(l, cIdx);
+      if (c.frac >= 0.6) {
+        l.dup = true; // the council's copy is shown instead
+        l.status = c.kind === l.kind ? 'ok' : null;
+      } else if (l.kind === 'boat' || l.kind === 'rb') {
+        l.status = 'check';
+        l.note = `OpenStreetMap marks this as a ${lc(l.kind)}, but it isn't in the council's rights-of-way data. It may be a UCR, or one of the sources may be wrong.`;
+      } else l.note = l.kind === 'ucr' ? UCR_NOTE : 'From OpenStreetMap only.';
+    }
+    for (const l of cl) {
+      const o = compare(l, oIdx);
+      l.status = 'ok';
+      if (o.frac >= 0.6 && o.kind && o.kind !== l.kind) {
+        l.status = 'check';
+        l.note = `The council records a ${lc(l.kind)}, but OpenStreetMap says ${lc(o.kind)}. Check the definitive map.`;
+      } else if (o.frac >= 0.6) { l.agree = true; l.note = 'Council record. OpenStreetMap agrees.'; }
+      else l.note = "Council record. Not mapped as a green lane on OpenStreetMap, so the road links may not reach it.";
+    }
+  }
+  function renderChecks() {
+    const box = $('checks'), mode = modeSel.value;
+    const list = [...lanes.values()].filter(l => l.status === 'check' && visible(l, mode));
+    $('checksBox').hidden = !list.length;
+    box.innerHTML = '';
+    for (const l of list.slice(0, 30)) {
+      const b = document.createElement('button');
+      b.innerHTML = `<b>${esc(laneTitle(l))}</b><br><span class="muted">${esc(l.note || '')}</span>`;
+      b.onclick = () => { map.fitBounds(L.latLngBounds(l.coords), { padding: [60, 60] }); openLanePopup(l, l.coords[Math.floor(l.coords.length / 2)]); };
+      b.onmouseenter = () => hl(l, true); b.onmouseleave = () => hl(l, false);
+      box.append(b);
+    }
+  }
+
+  // ---------- OS Maps (OS Data Hub) ----------
+  // Outdoor/Road/Light come in web-map projection (EPSG:3857). The Explorer 1:25k "Leisure"
+  // style only comes in British National Grid (EPSG:27700), so the map switches projection for it.
+  const OS_STYLES = { Outdoor: 'OS Outdoor', Road: 'OS Road', Light: 'OS Light' };
+  const LEISURE = 'OS Explorer 1:25k (Leisure)';
+  const RES_27700 = [896, 448, 224, 112, 56, 28, 14, 7, 3.5, 1.75, 0.875, 0.4375, 0.21875, 0.109375];
+  const CRS_3857 = L.CRS.EPSG3857;
+  const CRS_27700 = L.Proj ? new L.Proj.CRS('EPSG:27700',
+    '+proj=tmerc +lat_0=49 +lon_0=-2 +k=0.9996012717 +x_0=400000 +y_0=-100000 +ellps=airy +towgs84=446.448,-125.157,542.06,0.15,0.247,0.842,-20.489 +units=m +no_defs',
+    { resolutions: RES_27700, origin: [-238375, 1376256] }) : null;
+  const isOSGB = () => map.options.crs === CRS_27700;
+  const res3857 = (z, lat) => 156543.034 * Math.cos(lat * Math.PI / 180) / 2 ** z;
+  // Map zoom expressed on the normal web-map scale, whichever projection is showing.
+  function webZoom() {
+    if (!isOSGB()) return map.getZoom();
+    const lat = map.getCenter().lat;
+    return Math.log2(156543.034 * Math.cos(lat * Math.PI / 180) / RES_27700[map.getZoom()]);
+  }
+  function switchCrs(toOSGB) {
+    if (!CRS_27700 || toOSGB === isOSGB()) return;
+    const c = map.getCenter(), wz = webZoom(), premium = !!getPref('osPremium');
+    let z;
+    if (toOSGB) {
+      const r = res3857(wz, c.lat);
+      z = Math.max(0, Math.min(premium ? 13 : 9, Math.round(Math.log2(896 / r))));
+      map.options.crs = CRS_27700; map.options.minZoom = 0; map.options.maxZoom = premium ? 13 : 9;
+    } else {
+      z = Math.max(7, Math.min(19, Math.round(wz)));
+      map.options.crs = CRS_3857; map.options.minZoom = 0; map.options.maxZoom = 20;
+    }
+    map._resetView(c, z, true);
+  }
+
+  function setupBaseLayers() {
+    if (layerCtl) { map.removeControl(layerCtl); layerCtl = null; }
+    map.eachLayer(l => { if (l.options?.isOS) map.removeLayer(l); });
+    switchCrs(false);
+    const key = getPref('osKey');
+    if (!key) { if (!map.hasLayer(osmLayer)) osmLayer.addTo(map); $('osMsg').textContent = ''; return; }
+    const premium = !!getPref('osPremium');
+    const year = new Date().getFullYear();
+    const attribution = `Contains OS data &copy; Crown copyright and database rights ${year} · Lanes &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors`;
+    const base = { 'OpenStreetMap': osmLayer };
+    const watch = (lyr, msg) => {
+      let errs = 0;
+      lyr.on('tileerror', () => { if (++errs === 3) $('osMsg').textContent = msg; });
+      lyr.on('tileload', () => { errs = 0; });
+      return lyr;
+    };
+    const badKey = 'OS tiles are failing to load. Check your API key, and that the OS Maps API is added to your project in the OS Data Hub.';
+    for (const [style, label] of Object.entries(OS_STYLES)) {
+      base[label] = watch(L.tileLayer(`https://api.os.uk/maps/raster/v1/zxy/${style}_3857/{z}/{x}/{y}.png?key=${encodeURIComponent(key)}`, {
+        isOS: true, minZoom: 0, maxZoom: 20, maxNativeZoom: premium ? 20 : 16, attribution,
+      }), badKey);
+    }
+    if (CRS_27700) {
+      base[LEISURE] = watch(L.tileLayer(`https://api.os.uk/maps/raster/v1/zxy/Leisure_27700/{z}/{x}/{y}.png?key=${encodeURIComponent(key)}`, {
+        // Zoom range is enforced by the map itself once it switches to British National Grid;
+        // a layer-level range would grey this option out in the layers menu.
+        isOS: true, isOSGB: true, minZoom: 0, maxZoom: 20, maxNativeZoom: premium ? 13 : 9, attribution,
+      }), premium ? badKey : 'Some Explorer map tiles are not loading. The detailed 1:25k zoom levels may need a Premium OS Data Hub plan. Tick the Premium box if your key has it, or zoom out.');
+    }
+    const chosen = base[getPref('osBase')] || base['OS Outdoor'];
+    if (chosen !== osmLayer) map.removeLayer(osmLayer);
+    if (chosen.options.isOSGB) switchCrs(true);
+    chosen.addTo(map);
+    layerCtl = L.control.layers(base, null, { position: 'topright' }).addTo(map);
+    $('osMsg').textContent = `OS maps are on. Use the layers button at the top right to switch styles, including the Explorer 1:25k map.` +
+      (CRS_27700 ? '' : ' (The Explorer map could not be set up because a map projection library failed to load.)');
+  }
+  map.on('baselayerchange', e => {
+    setPref('osBase', e.name);
+    switchCrs(!!e.layer.options.isOSGB);
+  });
+  function getPref(k) { try { return localStorage.getItem(STORE_KEY + '.' + k); } catch { return null; } }
+  function setPref(k, v) { try { v ? localStorage.setItem(STORE_KEY + '.' + k, v) : localStorage.removeItem(STORE_KEY + '.' + k); } catch {} }
+
+  // ---------- start, finish and home ----------
+  let anchors = { start: saved?.anchors?.start || null, end: saved?.anchors?.end || null };
+  let pickMode = null; // 'start' | 'end' while the next map tap sets a point
+  const getHome = () => { try { return JSON.parse(getPref('home')); } catch { return null; } };
+
+  function setAnchor(which, a) {
+    anchors[which] = a;
+    planCache = null;
+    showAnchors();
+    orient();
+    update();
+  }
+  function showAnchors() {
+    const home = getHome();
+    $('startLbl').textContent = anchors.start ? `Start: ${anchors.start.name}` : 'No start set.';
+    $('endLbl').textContent = anchors.end ? `Finish: ${anchors.end.name}` : 'No finish set.';
+    $('startHome').disabled = $('endHome').disabled = !home;
+    $('startHome').title = $('endHome').title = home ? `Home: ${home.name}` : 'Save a start as home first';
+    $('saveHome').disabled = !anchors.start;
+    const p2p = $('shapeP2P').checked;
+    $('endBox').hidden = !p2p;
+  }
+
+  async function geocode(q) {
+    q = q.trim();
+    if (!q) throw new Error('type a postcode or place name first');
+    const pc = q.replace(/\s+/g, '').toUpperCase();
+    if (/^[A-Z]{1,2}\d[A-Z\d]?\d[A-Z]{2}$/.test(pc)) {
+      const r = await fetch('https://api.postcodes.io/postcodes/' + encodeURIComponent(pc));
+      const j = await r.json();
+      if (j.status !== 200 || !j.result) throw new Error("that postcode wasn't found");
+      return { name: j.result.postcode, pt: [j.result.latitude, j.result.longitude] };
+    }
+    const r = await fetch('https://nominatim.openstreetmap.org/search?' + new URLSearchParams({ q, format: 'json', limit: '1', countrycodes: 'gb' }));
+    if (!r.ok) throw new Error('the place search is busy, so try again shortly');
+    const j = await r.json();
+    if (!j.length) throw new Error('no place was found with that name');
+    return { name: j[0].display_name.split(',').slice(0, 2).join(',').trim(), pt: [+(+j[0].lat).toFixed(6), +(+j[0].lon).toFixed(6)] };
+  }
+  async function findPlace(which) {
+    const input = $(which === 'start' ? 'startQ' : 'endQ'), lbl = $(which === 'start' ? 'startLbl' : 'endLbl');
+    lbl.textContent = 'Searching…';
+    try {
+      const a = await geocode(input.value);
+      setAnchor(which, a);
+      map.setView(a.pt, Math.max(map.getZoom(), isOSGB() ? 6 : 12));
+    } catch (e) { lbl.textContent = 'Could not find it: ' + e.message + '.'; }
+  }
+  function startPick(which) {
+    pickMode = which;
+    map.getContainer().style.cursor = 'crosshair';
+    $(which === 'start' ? 'startLbl' : 'endLbl').textContent = `Tap the map to set the ${which === 'start' ? 'start' : 'finish'}.`;
+    if (matchMedia('(max-width: 760px)').matches) document.body.classList.add('collapsed');
+  }
+  map.on('click', e => {
+    if (!pickMode) return;
+    const which = pickMode;
+    pickMode = null;
+    map.getContainer().style.cursor = '';
+    setAnchor(which, { name: 'point on map', pt: [+e.latlng.lat.toFixed(6), +e.latlng.lng.toFixed(6)] });
+  });
+
+  // ---------- route planner ----------
+  // Builds candidate routes that use as much green lane as possible, within the chosen distance.
+  // Road links are estimated as straight-line distance × ROAD_FACTOR, then routed for real afterwards.
+  const ROAD_FACTOR = 1.35;
+  let planCache = null;
+
+  function fastDist(a, b) {
+    const kx = 111320 * Math.cos((a[0] + b[0]) * Math.PI / 360);
+    return Math.hypot((b[1] - a[1]) * kx, (b[0] - a[0]) * 110540);
+  }
+  function rng(seed) { // small seeded random generator, so results are repeatable
+    return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  }
+  function planCandidates() {
+    const mode = modeSel.value, avoid = $('avoidCheck').checked;
+    return [...lanes.values()].filter(l => visible(l, mode) && allowedFor(l, mode) && l.len >= 100 && !(avoid && l.status === 'check'))
+      .map(l => ({ l, a: l.coords[0], b: l.coords.at(-1) }));
+  }
+  async function generate(start, finish, loop, target) {
+    const cands = planCandidates();
+    if (!cands.length) return [];
+    const maxLink = Math.max(4000, target * 0.2);
+    const rand = rng(Math.round(start[0] * 1e4 + start[1] * 1e4 + target));
+    const results = [];
+    const TRIALS = 160;
+    for (let t = 0; t < TRIALS; t++) {
+      if (t % 20 === 19) { $('planMsg').textContent = `Working out the best route… ${Math.round(t / TRIALS * 100)}%`; await new Promise(r => setTimeout(r)); }
+      let pos = start, est = 0, laneM = 0;
+      const seq = [], used = new Set();
+      for (let step = 0; step < 80; step++) {
+        const opts = [];
+        const toFin = fastDist(pos, finish);
+        for (const c of cands) {
+          if (used.has(c.l.id)) continue;
+          for (const rev of [false, true]) {
+            const a = rev ? c.b : c.a, b = rev ? c.a : c.b;
+            const link = fastDist(pos, a) * ROAD_FACTOR;
+            if (link > maxLink) continue;
+            const after = est + link + c.l.len + fastDist(b, finish) * ROAD_FACTOR;
+            if (after > target * 1.08) continue;
+            // Mostly: lane distance per metre travelled. Point to point: a nudge towards the finish.
+            let score = c.l.len / (link + c.l.len + 300);
+            if (!loop) score += 0.15 * (toFin - fastDist(b, finish)) / (link + c.l.len + 300);
+            opts.push({ c, rev, link, score });
+          }
+        }
+        if (!opts.length) break;
+        opts.sort((x, y) => y.score - x.score);
+        const o = opts[t === 0 ? 0 : Math.floor(rand() ** 2 * Math.min(6, opts.length))];
+        used.add(o.c.l.id);
+        seq.push({ id: o.c.l.id, rev: o.rev });
+        est += o.link + o.c.l.len;
+        laneM += o.c.l.len;
+        pos = o.rev ? o.c.a : o.c.b;
+      }
+      const total = est + fastDist(pos, finish) * ROAD_FACTOR;
+      const short = Math.max(0, target * 0.85 - total);
+      results.push({ seq, laneM, total, value: laneM - 1.5 * short });
+    }
+    results.sort((x, y) => y.value - x.value);
+    // Keep up to five options that differ from each other.
+    const picked = [];
+    for (const r of results) {
+      if (!r.seq.length) continue;
+      const ids = new Set(r.seq.map(s => s.id));
+      const similar = picked.some(p => { const o = p.seq.filter(s => ids.has(s.id)).length; return o / Math.max(ids.size, p.seq.length) > 0.6; });
+      if (!similar) picked.push(r);
+      if (picked.length === 5) break;
+    }
+    return picked;
+  }
+  function areaFor(start, finish, loop, target) {
+    const box = (p, r) => L.latLngBounds([p[0] - r / 110540, p[1] - r / (111320 * Math.cos(p[0] * Math.PI / 180))], [p[0] + r / 110540, p[1] + r / (111320 * Math.cos(p[0] * Math.PI / 180))]);
+    if (loop) return box(start, Math.min(target * 0.32, 30000));
+    const pad = Math.min(Math.max(3000, (target - fastDist(start, finish)) / 3), 20000);
+    return box(start, pad).extend(box(finish, pad));
+  }
+
+  async function planRoute(another) {
+    const msg = $('planMsg');
+    const loop = $('shapeLoop').checked;
+    const start = anchors.start?.pt, finish = loop ? start : anchors.end?.pt;
+    const target = Math.max(5, Math.min(250, +$('distKm').value || 0)) * 1000;
+    if (!start) { msg.textContent = 'Set a start first: search for a postcode, use your location or pick a point on the map.'; return; }
+    if (!finish) { msg.textContent = 'Set a finish for a point-to-point route.'; return; }
+    if (!loop && fastDist(start, finish) * 1.2 > target) {
+      msg.textContent = `The finish is about ${km(fastDist(start, finish) * ROAD_FACTOR)} km away by road, which is longer than ${km(target)} km. Increase the distance.`;
+      return;
+    }
+    const key = [start, finish, loop, target, modeSel.value, $('avoidCheck').checked, $('srcOsm').checked, $('srcCouncil').checked].join('|');
+    $('planBtn').disabled = $('planAgain').disabled = true;
+    try {
+      if (!planCache || planCache.key !== key || !another) {
+        msg.textContent = 'Loading green lanes in the area…';
+        const res = await loadArea(areaFor(start, finish, loop, target));
+        if (res.error) { msg.textContent = res.error; return; }
+        msg.textContent = 'Working out the best route…';
+        const options = await generate(start, finish, loop, target);
+        planCache = { key, options, i: -1 };
+      }
+      const opts = planCache.options;
+      if (!opts.length) { msg.textContent = 'No usable green lanes were found within reach. Try a longer distance, another travel mode, or untick “Avoid lanes where the sources disagree”.'; drawLanes(); return; }
+      planCache.i = (planCache.i + 1) % opts.length;
+      const o = opts[planCache.i];
+      $('loop').checked = loop;
+      route = o.seq.map(s => ({ ...s }));
+      orient();
+      map.fitBounds(L.latLngBounds([start, finish, ...route.flatMap(r => lanes.get(r.id).coords)]), { padding: [30, 30] });
+      const pct = Math.round(o.laneM / o.total * 100);
+      msg.textContent = `Option ${planCache.i + 1} of ${opts.length}: about ${km(o.total)} km, with ${km(o.laneM)} km of green lane (${pct}%) across ${route.length} lanes. The summary below shows the exact distance once the road links are routed.`;
+      await update();
+    } finally {
+      $('planBtn').disabled = false;
+      $('planAgain').disabled = !(planCache?.options.length > 1);
+    }
+  }
+
+  // ---------- persistence ----------
+  function save() {
+    try {
+      const c = map.getCenter();
+      const inRoute = new Set(route.map(r => r.id));
+      const keepLanes = [...lanes.values()].filter(l => inRoute.has(l.id) || l.file);
+      $('clearImports').disabled = !keepLanes.some(l => l.file);
+      councilAreas = councilAreas.slice(-40);
+      localStorage.setItem(STORE_KEY, JSON.stringify({
+        mode: modeSel.value, loop: $('loop').checked, route, councilAreas, anchors, shape: $('shapeP2P').checked ? 'p2p' : 'loop', distKm: +$('distKm').value,
+        lanes: keepLanes, view: { c: [c.lat, c.lng], z: Math.round(webZoom()) },
+      }));
+    } catch { /* storage unavailable: fine */ }
+  }
+  function loadState() { try { return JSON.parse(localStorage.getItem(STORE_KEY)); } catch { return null; } }
+
+  // ---------- wire up ----------
+  $('load').onclick = loadLanes;
+  $('optimise').onclick = optimise;
+  $('loop').onchange = () => { $($('loop').checked ? 'shapeLoop' : 'shapeP2P').checked = true; planCache = null; showAnchors(); orient(); update(); };
+  modeSel.onchange = () => { connCache.clear(); update(); };
+  $('gpx').onclick = () => download(fileName(routeName()) .replace(/\.gpx$/, '-full.gpx'), gpxFull());
+  $('gpxOS').onclick = () => download(fileName(routeName()), gpxForOS());
+  $('gpxShare').hidden = !canShareFiles;
+  $('gpxShare').onclick = shareRoute;
+  $('gpxLanes').onclick = () => {
+    const body = gpxLanesInView();
+    if (!body) { setStatus('No lanes on screen to export. Load lanes first.', true); return; }
+    download('green-lanes-in-view.gpx', body);
+  };
+  const doConnect = async () => {
+    const input = $('councilUrl').value;
+    if (!input.trim()) { $('councilMsg').textContent = 'Paste a link first.'; return; }
+    $('councilConnect').disabled = true;
+    $('councilMsg').textContent = 'Connecting…';
+    try {
+      council = { ...(await connectCouncil(input)), input: input.trim() };
+      setPref('council', JSON.stringify(council));
+      $('srcCouncil').checked = true;
+      $('councilMsg').textContent = `Connected to ${council.label} (${council.layers.map(l => l.name || 'data').join(', ')}). Press “Load lanes in view” to load council lanes.`;
+    } catch (e) {
+      $('councilMsg').textContent = 'Could not connect: ' + e.message + '.';
+    } finally { $('councilConnect').disabled = false; showCouncil(); }
+  };
+  $('councilConnect').onclick = doConnect;
+  $('presetND').onclick = () => { $('councilUrl').value = ND_URL; doConnect(); };
+  $('councilOff').onclick = () => {
+    council = null; setPref('council', '');
+    for (const [id, l] of lanes) if (l.src === 'council' && !l.file && !route.some(r => r.id === id)) lanes.delete(id);
+    councilAreas = []; runChecks(); showCouncil(); $('councilMsg').textContent = 'Disconnected.'; update();
+  };
+  showCouncil();
+  if (council) $('srcCouncil').checked = true;
+  runChecks();
+
+  // planner controls
+  if (saved?.shape === 'p2p') $('shapeP2P').checked = true;
+  if (saved?.distKm) $('distKm').value = saved.distKm;
+  $('startFind').onclick = () => findPlace('start');
+  $('endFind').onclick = () => findPlace('end');
+  $('startQ').onkeydown = e => { if (e.key === 'Enter') findPlace('start'); };
+  $('endQ').onkeydown = e => { if (e.key === 'Enter') findPlace('end'); };
+  $('startPick').onclick = () => startPick('start');
+  $('endPick').onclick = () => startPick('end');
+  $('startHome').onclick = () => { const h = getHome(); if (h) { setAnchor('start', h); map.setView(h.pt, Math.max(map.getZoom(), isOSGB() ? 6 : 12)); } };
+  $('endHome').onclick = () => { const h = getHome(); if (h) setAnchor('end', h); };
+  $('saveHome').onclick = () => {
+    const name = anchors.start.name === 'point on map' || anchors.start.name === 'your location' ? 'Home' : anchors.start.name;
+    setPref('home', JSON.stringify({ name, pt: anchors.start.pt }));
+    anchors.start = { name, pt: anchors.start.pt };
+    showAnchors(); update();
+    $('startLbl').textContent = `Start: ${name} (saved as home)`;
+  };
+  $('startHere').onclick = () => {
+    if (!navigator.geolocation) { $('startLbl').textContent = "This browser can't share your location."; return; }
+    $('startLbl').textContent = 'Finding your location…';
+    navigator.geolocation.getCurrentPosition(
+      p => { const pt = [+p.coords.latitude.toFixed(6), +p.coords.longitude.toFixed(6)]; setAnchor('start', { name: 'your location', pt }); map.setView(pt, Math.max(map.getZoom(), isOSGB() ? 6 : 12)); },
+      () => { $('startLbl').textContent = 'Location is blocked or unavailable. Search for a postcode instead.'; },
+      { enableHighAccuracy: true, timeout: 15000 });
+  };
+  $('shapeLoop').onchange = $('shapeP2P').onchange = () => {
+    planCache = null;
+    $('loop').checked = $('shapeLoop').checked;
+    showAnchors(); orient(); update();
+  };
+  $('distKm').onchange = () => { planCache = null; save(); };
+  $('planBtn').onclick = () => planRoute(false);
+  $('planAgain').onclick = () => planRoute(true);
+  showAnchors();
+  $('clear').onclick = () => { if (confirm('Clear the whole route?')) { route = []; update(); } };
+  $('toggle').onclick = () => { document.body.classList.toggle('collapsed'); $('toggle').textContent = document.body.classList.contains('collapsed') ? '▴' : '▾'; setTimeout(() => map.invalidateSize(), 50); };
+  map.on('moveend', save);
+  $('importFile').onchange = e => { importFiles([...e.target.files]); e.target.value = ''; };
+  $('clearImports').onclick = () => {
+    const imp = new Set([...lanes.values()].filter(l => l.file).map(l => l.id));
+    route = route.filter(r => !imp.has(r.id));
+    imp.forEach(id => lanes.delete(id));
+    runChecks(); orient(); update();
+  };
+  $('osKey').value = getPref('osKey') || '';
+  $('osPremium').checked = !!getPref('osPremium');
+  $('osSave').onclick = () => { setPref('osKey', $('osKey').value.trim()); setPref('osPremium', $('osPremium').checked ? '1' : ''); setupBaseLayers(); };
+  $('osPremium').onchange = () => { if (getPref('osKey')) $('osSave').click(); };
+  setupBaseLayers();
+
+  update();
+  if (!route.length) setStatus('Move the map to where you want to explore, then press “Load lanes in view”.');
+
+  // exposed for testing
+  window.__glk = { lanes: () => lanes, route: () => route, addLane, optimise, stitch, classify, map };
+})();
+</script>
+</body>
+</html>
